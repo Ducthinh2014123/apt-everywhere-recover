@@ -1,0 +1,86 @@
+name: Validate Recovery Request
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate recovery JSON and PR form
+        id: check
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          body = os.environ.get("PR_BODY") or ""
+          required_markers = [
+              "<!-- FORM_START -->",
+              "<!-- FORM_END -->",
+              "**Account Username:**",
+              "**Account Email:**",
+              "**Contact Email:**",
+          ]
+          missing = [m for m in required_markers if m not in body]
+          if missing:
+              print(f"::error::PR template was altered. Missing: {missing}")
+              sys.exit(1)
+
+          for field in ("Account Username:", "Account Email:", "Contact Email:"):
+              m = re.search(rf"\*\*{re.escape(field)}\*\*\s*(.*)", body)
+              if not m or not m.group(1).strip():
+                  print(f"::error::Missing value for {field}")
+                  sys.exit(1)
+
+          diff = subprocess.check_output(
+              ["git", "diff", "--name-only", os.environ["BASE_SHA"], os.environ["HEAD_SHA"]],
+              text=True,
+          ).splitlines()
+          if len(diff) != 1 or not re.match(r"^recover/recover-account-[a-zA-Z0-9_-]{3,24}\.json$", diff[0]):
+              print(f"::error::PR must add/update exactly one file matching recover/recover-account-<username>.json. Found: {diff}")
+              sys.exit(1)
+
+          with open(diff[0], "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          required_keys = {"email", "sha256", "favourite", "upvoted", "hidden"}
+          if not isinstance(data, dict) or not required_keys.issubset(data.keys()):
+              print(f"::error::JSON must contain keys: {sorted(required_keys)}")
+              sys.exit(1)
+
+          email = data.get("email")
+          if not isinstance(email, str) or "@" not in email:
+              print("::error::'email' must be a valid email string.")
+              sys.exit(1)
+
+          for opt in ("sha256", "favourite", "upvoted", "hidden"):
+              val = data.get(opt)
+              if val is not None and not isinstance(val, (str, list)):
+                  print(f"::error::'{opt}' must be null, a string, or a list.")
+                  sys.exit(1)
+
+          print(f"Validated recovery file: {diff[0]}")
+          PY
+
+      - name: Comment validation status
+        if: success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: "Automated recovery check passed. Waiting for admin review. Once verified, an admin will send your one-time password to your pinned Contact Email and reply `done`."
+            });
