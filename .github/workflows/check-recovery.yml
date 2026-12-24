@@ -54,7 +54,7 @@ jobs:
           with open(diff[0], "r", encoding="utf-8") as f:
               data = json.load(f)
 
-          required_keys = {"email", "sha256", "favourite", "upvoted", "hidden"}
+          required_keys = {"email", "contact_email", "sha256", "favourite_answer", "favourite_posts", "upvoted", "hidden"}
           if not isinstance(data, dict) or not required_keys.issubset(data.keys()):
               print(f"::error::JSON must contain keys: {sorted(required_keys)}")
               sys.exit(1)
@@ -64,7 +64,12 @@ jobs:
               print("::error::'email' must be a valid email string.")
               sys.exit(1)
 
-          for opt in ("sha256", "favourite", "upvoted", "hidden"):
+          contact_email = data.get("contact_email")
+          if contact_email is not None and (not isinstance(contact_email, str) or "@" not in contact_email):
+              print("::error::'contact_email' must be a valid email string or null.")
+              sys.exit(1)
+
+          for opt in ("sha256", "favourite_answer", "favourite_posts", "upvoted", "hidden"):
               val = data.get(opt)
               if val is not None and not isinstance(val, (str, list)):
                   print(f"::error::'{opt}' must be null, a string, or a list.")

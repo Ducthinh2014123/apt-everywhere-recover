@@ -1,7 +1,9 @@
 {
   "email": "example@domain.com",
+  "contact_email": "contact@domain.com",
   "sha256": null,
-  "favourite": null,
+  "favourite_answer": null,
+  "favourite_posts": null,
   "upvoted": null,
   "hidden": null
 }
