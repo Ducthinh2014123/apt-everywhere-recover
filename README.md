@@ -11,7 +11,7 @@ Account recovery request repository for the **apt-everywhere** forum (`https://f
 2. Create a new file inside `recover/` named:
    `recover/recover-account-<your-username>.json`
    *(Replace `<your-username>` with your exact forum username.)*
-3. Paste and fill in the JSON format below (use `null` for any optional field you do not have):
+3. Paste and fill in the JSON format below (`favourite_answer` is requested; if you prefer not to post `sha256` or `favourite_answer` publicly, set them to `null` and email them to `admin@zenne-noitu.me`; `favourite_posts`, `upvoted`, and `hidden` are optional — use `null` if none):
 
 ```json
 {

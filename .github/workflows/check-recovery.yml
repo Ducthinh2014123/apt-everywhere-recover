@@ -1,7 +1,7 @@
-name: Validate Recovery Request
+name: Validate & Verify Recovery Request
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -9,85 +9,184 @@ permissions:
   pull-requests: write
 
 jobs:
-  validate:
+  validate-and-verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Validate recovery JSON and PR form
-        id: check
+      - name: Validate PR template, JSON schema, and verify against forum DB
+        uses: actions/github-script@v7
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python3 - <<'PY'
-          import json, os, re, subprocess, sys
+          RECOVERY_BOT_SECRET: ${{ secrets.RECOVERY_BOT_SECRET }}
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const body = pr.body || "";
+            const marker = "<!-- recovery-bot-report -->";
 
-          body = os.environ.get("PR_BODY") or ""
-          required_markers = [
+            async function upsertComment(md) {
+              const full = `${marker}\n${md}`;
+              const { data: comments } = await github.rest.issues.listComments({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                per_page: 50,
+              });
+              const existing = comments.find((c) => c.body && c.body.includes(marker));
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existing.id,
+                  body: full,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  body: full,
+                });
+              }
+            }
+
+            const requiredMarkers = [
               "<!-- FORM_START -->",
               "<!-- FORM_END -->",
               "**Account Username:**",
               "**Account Email:**",
               "**Contact Email:**",
-          ]
-          missing = [m for m in required_markers if m not in body]
-          if missing:
-              print(f"::error::PR template was altered. Missing: {missing}")
-              sys.exit(1)
+            ];
+            const missingMarkers = requiredMarkers.filter((m) => !body.includes(m));
+            if (missingMarkers.length) {
+              await upsertComment(`### Recovery Check Failed\n\nPR template was altered. Missing markers: \`${missingMarkers.join(", ")}\``);
+              core.setFailed(`Missing PR template markers: ${missingMarkers.join(", ")}`);
+              return;
+            }
 
-          for field in ("Account Username:", "Account Email:", "Contact Email:"):
-              m = re.search(rf"\*\*{re.escape(field)}\*\*\s*(.*)", body)
-              if not m or not m.group(1).strip():
-                  print(f"::error::Missing value for {field}")
-                  sys.exit(1)
+            for (const field of ["Account Username:", "Account Email:", "Contact Email:"]) {
+              const escaped = field.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const m = body.match(new RegExp(`\\*\\*${escaped}\\*\\*\\s*(.*)`));
+              if (!m || !m[1].trim()) {
+                await upsertComment(`### Recovery Check Failed\n\nMissing required field in PR body: **${field}**`);
+                core.setFailed(`Missing value for ${field}`);
+                return;
+              }
+            }
 
-          diff = subprocess.check_output(
-              ["git", "diff", "--name-only", os.environ["BASE_SHA"], os.environ["HEAD_SHA"]],
-              text=True,
-          ).splitlines()
-          if len(diff) != 1 or not re.match(r"^recover/recover-account-[a-zA-Z0-9_-]{3,24}\.json$", diff[0]):
-              print(f"::error::PR must add/update exactly one file matching recover/recover-account-<username>.json. Found: {diff}")
-              sys.exit(1)
-
-          with open(diff[0], "r", encoding="utf-8") as f:
-              data = json.load(f)
-
-          required_keys = {"email", "contact_email", "sha256", "favourite_answer", "favourite_posts", "upvoted", "hidden"}
-          if not isinstance(data, dict) or not required_keys.issubset(data.keys()):
-              print(f"::error::JSON must contain keys: {sorted(required_keys)}")
-              sys.exit(1)
-
-          email = data.get("email")
-          if not isinstance(email, str) or "@" not in email:
-              print("::error::'email' must be a valid email string.")
-              sys.exit(1)
-
-          contact_email = data.get("contact_email")
-          if contact_email is not None and (not isinstance(contact_email, str) or "@" not in contact_email):
-              print("::error::'contact_email' must be a valid email string or null.")
-              sys.exit(1)
-
-          for opt in ("sha256", "favourite_answer", "favourite_posts", "upvoted", "hidden"):
-              val = data.get(opt)
-              if val is not None and not isinstance(val, (str, list)):
-                  print(f"::error::'{opt}' must be null, a string, or a list.")
-                  sys.exit(1)
-
-          print(f"Validated recovery file: {diff[0]}")
-          PY
-
-      - name: Comment validation status
-        if: success()
-        uses: actions/github-script@v7
-        with:
-          script: |
-            await github.rest.issues.createComment({
+            const { data: files } = await github.rest.pulls.listFiles({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: "Automated recovery check passed. Waiting for admin review. Once verified, an admin will send your one-time password to your pinned Contact Email and reply `done`."
+              pull_number: pr.number,
             });
+            const fileRe = /^recover\/recover-account-([a-zA-Z0-9_-]{3,24})\.json$/;
+            if (files.length !== 1 || !fileRe.test(files[0].filename)) {
+              const names = files.map((f) => f.filename).join(", ");
+              await upsertComment(`### Recovery Check Failed\n\nPR must change exactly 1 file matching \`recover/recover-account-<username>.json\`. Found: \`${names}\``);
+              core.setFailed(`Invalid changed files: ${names}`);
+              return;
+            }
+
+            const targetFile = files[0].filename;
+            const username = targetFile.match(fileRe)[1];
+
+            const { data: contentResp } = await github.rest.repos.getContent({
+              owner: pr.head.repo.owner.login,
+              repo: pr.head.repo.name,
+              path: targetFile,
+              ref: pr.head.sha,
+            });
+            const rawJson = Buffer.from(contentResp.content, "base64").toString("utf8");
+            let data;
+            try {
+              data = JSON.parse(rawJson);
+            } catch (err) {
+              await upsertComment(`### Recovery Check Failed\n\n\`${targetFile}\` is not valid JSON.`);
+              core.setFailed("Invalid JSON file");
+              return;
+            }
+
+            const requiredKeys = ["email", "contact_email", "sha256", "favourite_answer", "favourite_posts", "upvoted", "hidden"];
+            const missingKeys = requiredKeys.filter((k) => !(k in data));
+            if (missingKeys.length) {
+              await upsertComment(`### Recovery Check Failed\n\nMissing JSON keys: \`${missingKeys.join(", ")}\``);
+              core.setFailed(`Missing JSON keys: ${missingKeys.join(", ")}`);
+              return;
+            }
+
+            if (typeof data.email !== "string" || !data.email.includes("@")) {
+              await upsertComment("### Recovery Check Failed\n\n`email` must be a valid email string.");
+              core.setFailed("Invalid email in JSON");
+              return;
+            }
+
+            const secret = process.env.RECOVERY_BOT_SECRET || "";
+            if (!secret) {
+              await upsertComment(
+                `### Format Check Passed\n\n` +
+                `- File: \`${targetFile}\`\n` +
+                `- Username: \`${username}\`\n` +
+                `- Database verification skipped (\`RECOVERY_BOT_SECRET\` not set in repo secrets). Waiting for admin review.`
+              );
+              return;
+            }
+
+            const resp = await fetch("https://forum.apt-everywhere.cc.cd/api/forum/recover-check", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Recovery-Bot-Secret": secret,
+              },
+              body: JSON.stringify({
+                username,
+                email: data.email,
+                sha256: data.sha256,
+                favourite_answer: data.favourite_answer,
+                favourite_posts: data.favourite_posts,
+                upvoted: data.upvoted,
+                hidden: data.hidden,
+              }),
+            });
+
+            if (!resp.ok) {
+              const errText = await resp.text();
+              await upsertComment(`### Format Check Passed (DB Check Error ${resp.status})\n\nCould not verify against forum database. Waiting for manual admin review.`);
+              core.warning(`recover-check returned ${resp.status}: ${errText}`);
+              return;
+            }
+
+            const check = await resp.json();
+            if (!check.found) {
+              await upsertComment(
+                `### Recovery Verification Report\n\n` +
+                `- Username \`${username}\`: **NOT FOUND** in forum database.`
+              );
+              core.setFailed(`User ${username} not found`);
+              return;
+            }
+
+            if (check.blocked) {
+              await upsertComment(
+                `### Recovery Verification Report\n\n` +
+                `Co-owner accounts cannot be recovered via Pull Request.`
+              );
+              core.setFailed("Co-owner recovery blocked");
+              return;
+            }
+
+            const report = [
+              `### Recovery Verification Report`,
+              ``,
+              `| Check | Result |`,
+              `|---|---|`,
+              `| Username | \`${username}\` (karma: ${check.karma}) |`,
+              `| Account Email | ${check.email_match ? "MATCH" : "MISMATCH"} |`,
+              `| SHA-256 Recovery Key | \`${check.sha256_status}\` |`,
+              `| Favourite Answer | \`${check.favourite_answer_status}\` |`,
+              `| Favourite Posts | \`${check.favourite_posts_status}\` |`,
+              `| Upvoted Posts | \`${check.upvoted_status}\` |`,
+              `| Hidden Posts | \`${check.hidden_status}\` |`,
+              ``,
+              `Automated validation and database verification complete. Waiting for admin review.`,
+              `If you set \`sha256\` or \`favourite_answer\` to \`null\`, please also email them to \`admin@zenne-noitu.me\` with PR #${pr.number} in the subject.`,
+            ].join("\n");
+
+            await upsertComment(report);
