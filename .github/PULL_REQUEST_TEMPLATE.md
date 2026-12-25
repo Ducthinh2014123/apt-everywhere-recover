@@ -4,7 +4,8 @@
 
 <!-- FORM_START -->
 - [ ] I created `recover/recover-account-<username>.json` with valid JSON.
-- [ ] I understand that if I omit `sha256` / `favourite` (`null`), manual verification is required.
+- [ ] I kept all required JSON keys intact (do not modify the JSON schema, or the PR will be rejected immediately).
+- [ ] I understand that if I omit `sha256` / `favourite_answer` (`null`), manual verification is required.
 
 ## Questions
 1. Approximate account creation date:

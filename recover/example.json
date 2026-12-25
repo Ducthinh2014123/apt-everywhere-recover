@@ -5,5 +5,7 @@
   "favourite_answer": null,
   "favourite_posts": null,
   "upvoted": null,
-  "hidden": null
+  "hidden": null,
+  "activity_history": null,
+  "loss_reason": "Briefly explain how and why you lost access to your account"
 }

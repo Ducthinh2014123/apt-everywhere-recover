@@ -104,7 +104,7 @@ jobs:
               return;
             }
 
-            const requiredKeys = ["email", "contact_email", "sha256", "favourite_answer", "favourite_posts", "upvoted", "hidden"];
+            const requiredKeys = ["email", "contact_email", "sha256", "favourite_answer", "favourite_posts", "upvoted", "hidden", "activity_history", "loss_reason"];
             const missingKeys = requiredKeys.filter((k) => !(k in data));
             if (missingKeys.length) {
               await upsertComment(`### Recovery Check Failed\n\nMissing JSON keys: \`${missingKeys.join(", ")}\``);
@@ -115,6 +115,12 @@ jobs:
             if (typeof data.email !== "string" || !data.email.includes("@")) {
               await upsertComment("### Recovery Check Failed\n\n`email` must be a valid email string.");
               core.setFailed("Invalid email in JSON");
+              return;
+            }
+
+            if (typeof data.loss_reason !== "string" || data.loss_reason.trim().length < 5) {
+              await upsertComment("### Recovery Check Failed\n\n`loss_reason` must explain how and why you lost access (at least 5 characters).");
+              core.setFailed("Missing or too short loss_reason in JSON");
               return;
             }
 
