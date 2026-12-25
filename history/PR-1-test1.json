@@ -1,0 +1,11 @@
+{
+  "pr_number": 1,
+  "pr_title": "Create recover-account-test1.json",
+  "pr_author": "2mkg2zhzmj-lab",
+  "target_username": "test1",
+  "recovery_file": "recover/recover-account-test1.json",
+  "status": "closed_without_done",
+  "success": false,
+  "closed_by": "Ducthinh2014123",
+  "recorded_at": "2026-12-25T03:11:16.343Z"
+}
