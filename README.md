@@ -1,6 +1,10 @@
 # apt-everywhere-recover
 
-Account recovery request repository for the **apt-everywhere** forum (`https://forum.apt-everywhere.cc.cd`).
+Account recovery request repository for the **apt-everywhere** forum.
+
+- **Community Forum:** [forum.apt-everywhere.cc.cd](https://forum.apt-everywhere.cc.cd)
+- **Website & Contribution Portal:** [apt-everywhere.cc.cd](https://apt-everywhere.cc.cd)
+- **Main Repository:** [Ducthinh2014123/apt-everywhere](https://github.com/Ducthinh2014123/apt-everywhere)
 
 > [!WARNING]
 > **Pull Requests on GitHub are public.** If you do not want to expose your `sha256` recovery key or `favourite_answer` in a public PR, set those fields to `null` in your JSON file and email them privately to `admin@zenne-noitu.me` with your PR number in the subject.
